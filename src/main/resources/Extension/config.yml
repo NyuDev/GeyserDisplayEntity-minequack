@@ -35,6 +35,9 @@ text-displays:
 displays:
   use-view-range: true
   max-distance: 48
+  # A display whose custom name is "bedrock:loin" (Java doesn't draw it, Bedrock doesn't either) gets this cap instead:
+  # the few pieces a script wants seen from afar (the hub's elytra race rings), never the rest (0: no cap)
+  max-distance-loin: 128
 
 # Invisible item types
 hide-types:
@@ -55,3 +58,10 @@ settings:
   debug:
     per-player-load-mappings: false
     log-displays: false
+
+# Player heads worn by an entity (an armor stand): Bedrock draws them as Steve unless Geyser knows their skin as a
+# custom skull. The hash is the end of the skin URL (textures.minecraft.net/texture/<hash>). Read at proxy start
+custom-skulls:
+  skin-hashes:
+    # Popcorn (HeadDatabase), the popcorn machine of Anne's stand
+    - "dd46b853834d771e7ac8a33e382e579bc8af4e67c3e558e3e6c5b00f98b54ffc"

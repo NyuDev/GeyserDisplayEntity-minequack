@@ -3,6 +3,7 @@ package me.geyserextensionists.geyserdisplayentity;
 import me.geyserextensionists.geyserdisplayentity.entity.BlockDisplayEntity;
 import me.geyserextensionists.geyserdisplayentity.entity.FurnitureFrameEntity;
 import me.geyserextensionists.geyserdisplayentity.entity.ItemDisplayEntity;
+import me.geyserextensionists.geyserdisplayentity.entity.SizedSulfurCubeEntity;
 import me.geyserextensionists.geyserdisplayentity.entity.SlotDisplayEntity;
 import me.geyserextensionists.geyserdisplayentity.entity.TurnedTextDisplayEntity;
 import me.geyserextensionists.geyserdisplayentity.managers.ConfigManager;
@@ -15,6 +16,7 @@ import org.geysermc.geyser.api.command.Command;
 import org.geysermc.geyser.api.command.CommandSource;
 import org.geysermc.geyser.api.entity.property.GeyserEntityProperty;
 import org.geysermc.geyser.api.event.lifecycle.GeyserDefineCommandsEvent;
+import org.geysermc.geyser.api.event.lifecycle.GeyserDefineCustomSkullsEvent;
 import org.geysermc.geyser.api.event.lifecycle.GeyserDefineEntitiesEvent;
 import org.geysermc.geyser.api.event.lifecycle.GeyserDefineEntityPropertiesEvent;
 import org.geysermc.geyser.api.event.lifecycle.GeyserDefineResourcePacksEvent;
@@ -37,6 +39,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collection;
+import java.util.List;
 
 public class GeyserDisplayEntity implements Extension {
 
@@ -126,23 +129,28 @@ public class GeyserDisplayEntity implements Extension {
                     .addTranslator(null) // Glow color override
                     .build();
 
-            BLOCK_DISPLAY = VanillaEntityType.inherited(BlockDisplayEntity::new, slotDisplayBase)
-                    .type(EntityType.BLOCK_DISPLAY)
-                    .height(configManager.getConfig().getFloat("general.height")).width(0.001f)
-                    .bedrockDefinition(BLOCK_DISPLAY_BEDROCK)
-                    .addTranslator(MetadataTypes.BLOCK_STATE, BlockDisplayEntity::setDisplayedBlockState)
-                    .build(configManager.isDrawBlockDisplays());
-
-            ITEM_DISPLAY = VanillaEntityType.inherited(ItemDisplayEntity::new, slotDisplayBase)
-                    .type(EntityType.ITEM_DISPLAY)
-                    .height(configManager.getConfig().getFloat("general.height")).width(0.001f)
-                    .bedrockDefinition(ITEM_DISPLAY_BEDROCK)
-                    .addTranslator(MetadataTypes.ITEM_STACK, ItemDisplayEntity::setDisplayedItem)
-                    .addTranslator(MetadataTypes.BYTE, ItemDisplayEntity::setDisplayType)
-                    .build(configManager.isDrawItemDisplays());
-
             // Geyser 2.12 b1278+ has no JAVA_ENTITY_TYPES registry: build() registers the definition itself
-            // (BuiltInJavaRegistries.ENTITY_TYPE), so a display that isn't drawn is built with build(false)
+            // (BuiltInJavaRegistries.ENTITY_TYPE). Since Geyser 2.12.2 there is no build(false) any more: a display
+            // that isn't drawn is not built at all
+            if (configManager.isDrawBlockDisplays()) {
+                BLOCK_DISPLAY = VanillaEntityType.inherited(BlockDisplayEntity::new, slotDisplayBase)
+                        .type(EntityType.BLOCK_DISPLAY)
+                        .height(configManager.getConfig().getFloat("general.height")).width(0.001f)
+                        .bedrockDefinition(BLOCK_DISPLAY_BEDROCK)
+                        .addTranslator(MetadataTypes.BLOCK_STATE, BlockDisplayEntity::setDisplayedBlockState)
+                        .build();
+            }
+
+            if (configManager.isDrawItemDisplays()) {
+                ITEM_DISPLAY = VanillaEntityType.inherited(ItemDisplayEntity::new, slotDisplayBase)
+                        .type(EntityType.ITEM_DISPLAY)
+                        .height(configManager.getConfig().getFloat("general.height")).width(0.001f)
+                        .bedrockDefinition(ITEM_DISPLAY_BEDROCK)
+                        .addTranslator(MetadataTypes.ITEM_STACK, ItemDisplayEntity::setDisplayedItem)
+                        .addTranslator(MetadataTypes.BYTE, ItemDisplayEntity::setDisplayType)
+                        .build();
+            }
+
             logger().info("Drawing item displays: " + configManager.isDrawItemDisplays() + ", block displays: " + configManager.isDrawBlockDisplays());
             if (configManager.isDrawItemFrames()) {
                 // MineQuack: the furniture frames replaced Geyser's item frame through the removed registry
@@ -163,7 +171,36 @@ public class GeyserDisplayEntity implements Extension {
             logger().warning("Couldn't turn text display translations (Geyser's own text displays kept): " + err);
         }
 
+        // MineQuack: sulfur cubes at their Java size (see SizedSulfurCubeEntity), same factory swap
+        try {
+            java.lang.reflect.Field factory = EntityTypeDefinition.class.getDeclaredField("factory");
+            factory.setAccessible(true);
+            factory.set(VanillaEntities.SULFUR_CUBE, (org.geysermc.geyser.entity.factory.EntityFactory<SizedSulfurCubeEntity>) SizedSulfurCubeEntity::new);
+            logger().info("Sulfur cubes: drawn at their Java size");
+        } catch (Throwable err) {
+            logger().warning("Couldn't size sulfur cubes (Geyser's own kept): " + err);
+        }
+
         logger().info("Done");
+    }
+
+    // MineQuack: player heads worn by an entity (armor stands) are drawn as Steve on Bedrock unless Geyser knows
+    // their skin as a custom skull (custom-skulls.skin-hashes in config.yml)
+    @Subscribe
+    public void onDefineCustomSkulls(GeyserDefineCustomSkullsEvent event) {
+        try {
+            List<String> hashes = configManager.getConfig().getStringList("custom-skulls.skin-hashes");
+            if (hashes == null) return;
+            int count = 0;
+            for (String hash : hashes) {
+                if (hash == null || hash.isBlank()) continue;
+                event.register(hash.trim(), GeyserDefineCustomSkullsEvent.SkullTextureType.SKIN_HASH);
+                count++;
+            }
+            if (count > 0) logger().info("Custom skulls: " + count);
+        } catch (Throwable err) {
+            logger().warning("Couldn't register the custom skulls: " + err);
+        }
     }
 
     @Subscribe
@@ -252,6 +289,11 @@ public class GeyserDisplayEntity implements Extension {
 
     public static BedrockEntityDefinition itemDisplayDefinition() {
         return ITEM_DISPLAY_BEDROCK;
+    }
+
+    // null when draw.item-displays is off
+    public static VanillaEntityType<ItemDisplayEntity> itemDisplayType() {
+        return ITEM_DISPLAY;
     }
 
     public static GeyserDisplayEntity getExtension() {

@@ -13,7 +13,7 @@ Geyser les ignore : Bedrock n'a pas ces entités. Cette version est celle du ré
 | Objet d'un bloc vanilla (laine, dalle…) | Comme un bloc. |
 | Objet plat vanilla (épée, flèche, poisson…) | Une plaque d'un pixel d'épaisseur avec la texture de l'objet, placée comme Java (`item/generated`, `item/handheld`). Une seule face, vue des deux côtés : de dos, l'objet est retourné, comme en Java. |
 | Coffre (dessiné en Java par un rendu à part, sans modèle de bloc) | Une boîte de 14 × 14 × 14 pixels, avec la texture la plus proche (planches, obsidienne, cuivre). |
-| `text_display` | Traduit par Geyser (un nametag). Cette version tourne son décalage (`translation`) avec le lacet du display, comme Java, et le cache à un joueur Bedrock qui en est à plus de `text-displays.max-distance` blocs (10 par défaut, 0 = jamais). Un script peut lui donner un autre aspect sur Bedrock par son nom personnalisé, que Java ne montre pas tant que `custom_name_visible` est faux : `bedrock:hide` le cache, `bedrock:<texte>` (couleurs en `§`) le remplace. |
+| `text_display` | Dessiné par Geyser (depuis Geyser 2.12.2, un texte « primitive » à la taille, à l'angle et au fond de Java). Cette version tourne son décalage (`translation`) avec le display, comme Java, et le client Bedrock ne le dessine plus au-delà de `text-displays.max-distance` blocs (10 par défaut, 0 = la portée de Java). Un script peut lui donner un autre aspect sur Bedrock par son nom personnalisé, que Java ne montre pas tant que `custom_name_visible` est faux : `bedrock:hide` le cache, `bedrock:<texte>` (couleurs en `§`) le remplace. Les textes au-dessus de la tête d'un joueur montent juste assez pour passer au-dessus de son pseudo Bedrock, plus haut que celui de Java. |
 | Pot de fleurs (`flower_pot`, `potted_*`) | La boîte extérieure du pot (terre cuite autour, terre dessus), au lieu du seul cube de terre. |
 
 ### Glissement (manèges, canards, ballons)
@@ -41,7 +41,7 @@ Un client Bedrock, un téléphone surtout, ralentit avec beaucoup de displays en
 
 - Escaliers, portes, barrières reliées : seule la plus grosse boîte est dessinée.
 - Panneaux, têtes de mob (creeper, zombie…) : visibles seulement s'ils sont simples.
-- Texte : un nametag Bedrock a une taille fixe, l'échelle Java est perdue, et il se voit à travers les murs. Un texte réduit en Java paraît 2 à 4 fois plus grand sur Bedrock et peut en chevaucher un autre ; au-delà de `text-displays.max-distance`, il est caché.
+- Texte : au-delà de `text-displays.max-distance`, il n'est pas dessiné. Un texte centré (`billboard: center`) qui a un décalage sur le côté ne tourne pas avec la caméra.
 - Les rotations internes d'un modèle (fleurs en croix) ne sont pas appliquées. Les blocs teintés prennent la couleur des plaines.
 - Les cadres d'objets « meubles » du fork d'origine sont coupés. Ils passaient par un registre que Geyser 2.12 b1278 a retiré.
 
@@ -83,6 +83,23 @@ Ce code est une œuvre dérivée, sous la même licence ([LICENSE](LICENSE), GNU
 
 **Modifié par MineQuack le 09/11/2026, version minequack.8 :** distance d'affichage décidée par groupe, marge plus large pour ce qui bouge (`ItemDisplayEntity`).
 
+**Modifié par MineQuack du 09/11 au 12/11/2026, versions minequack.9 à minequack.16 :**
+- `ItemDisplayEntity` : un `respawn` garde les passagers (le despawn de Geyser les faisait descendre) ; une pièce que Geyser ne connaît plus (retirée à un joueur par `hideEntity`) n'est plus redessinée (`tracked`, `carrier`) ; mobs assis sur un display à leur place et à leur angle Java ; display porté par un mob ou un joueur déplacé par le proxy (un ballon tenu) ; translation de la racine du rig en pixels, tournée avec son lacet (`rigTranslation`) ; objet vanilla caché qui reste caché ; `shelf_mushroom` toujours en cube ; une tête posée sur un display suit la position dessinée de son porteur (`drawnPosition`) ; audit des displays au banc (`-Dgde.debugMoves=true`) ;
+- `SizedSulfurCubeEntity` (nouveau) : cubes de soufre à leur taille Java, avec le bloc avalé dessiné par l'extension ;
+- `SlotDisplayEntity`, `ConfigManager`, `config.yml` : nom `bedrock:loin` et `displays.max-distance-loin` ;
+- `GeyserDisplayEntity`, `config.yml` : têtes de joueur portées par une entité déclarées à Geyser (`custom-skulls.skin-hashes`) ;
+- `block_render.tsv` et pack : faces des pots et des panneaux avec leurs UV Java cuites, matériau `player_animated` (pack 1.949.0).
+
+Les fichiers Java de ces versions avaient été perdus avant d'être publiés : ils sont reconstitués à partir du jar installé. Recompilés, ils donnent le même code, classe par classe. Les outils qui ont produit le pack 1.949.0 (UV cuites) ne sont pas tous ici. Les fichiers JSON du pack installé, sans les textures du jeu, sont dans `pack-installe/`.
+
+**Modifié par MineQuack le 03/12/2026, version minequack.17 :** `HeadTextStack` (nouveau) : sur Bedrock, les textes au-dessus de la tête d'un joueur passent au-dessus de son pseudo, plus haut que celui de Java, et ne se chevauchent plus. Java ne change pas.
+
+**Modifié par MineQuack le 10/12/2026, version minequack.18 :** Geyser 2.12.2-b1332 (Bedrock 26.70).
+- `GeyserDisplayEntity` : `build()` à la place de `build(boolean)`, qui n'existe plus. Un genre non dessiné n'est pas construit du tout.
+- `TurnedTextDisplayEntity` : réécrite sur les textes « primitive » que Geyser dessine lui-même depuis son build 1311. La translation tournée, les noms `bedrock:`, `text-displays.max-distance` (distance de rendu du client) et la montée de `HeadTextStack` passent par la forme envoyée au client (`updatePrimitiveText`).
+- `HeadTextStack` : la hauteur d'un texte suit son échelle Java, que Geyser respecte maintenant.
+- Test de la pile des textes : `src/test/java/…/StackTest.java`.
+
 ## Construire
 
 Il faut le JDK 21 ou plus, le jar de Geyser que l'on fait tourner (ici `Geyser-Velocity`) et `velocity.jar`, pour la bibliothèque adventure.
@@ -95,4 +112,14 @@ Le script compile avec `javac --release 21` contre Geyser. Les imports `org.spon
 
 Le pack (`GeyserDisplayEntityPack.mcpack`) contient des textures du jeu. Il n'est donc pas publié ici. On le construit avec `tools/block_renderer/generate.py <client.jar>`, puis `tools/build_pack.py`, à partir de son propre jar client Minecraft. La version utilisée par MineQuack part de celle du commit `3dfb9d2` du fork imaginefun, passe par `tools/patch_pack.py` (glissement et textes), puis par `tools/flat_items_pack.py <client.jar> …` (objets plats, textures tirées du jar client). Ce dernier écrit aussi le `block_render.tsv` qui va avec.
 
-Testé avec Geyser-Velocity 2.12.1-b1298, Velocity 3.x et Paper 26.3, avec un client Bedrock 26.63.
+Testé avec Geyser-Velocity 2.12.2-b1332, Velocity 3.x et Paper 26.3.
+
+## Avant de mettre à jour Geyser
+
+L'extension se sert de l'intérieur de Geyser, qui change sans prévenir. Un nouveau Geyser peut l'empêcher de charger, ou faire échouer la traduction des entités. Avant de poser un nouveau jar de Geyser :
+
+```bash
+python -I tools/liens.py --avant <Geyser actuel.jar> <GeyserDisplayEntity.jar> <nouveau Geyser.jar> <velocity.jar>
+```
+
+Le script lit les classes de l'extension. Chaque classe, méthode ou champ de Geyser qu'elle appelle doit exister dans le nouveau jar. Il suit aussi les appels faits par l'extension à ses propres classes jusqu'à leur parent dans Geyser. Avec `--avant`, il signale aussi une méthode de l'extension qui remplaçait une méthode de l'ancien Geyser et ne remplace plus rien, donc ne serait plus jamais appelée. « 0 manque(s) » : l'extension se charge. Le script ne voit pas les accès par réflexion (`EntityTypeDefinition.factory`, `LivingEntity.attributeScale`) ni les changements de comportement. Il faut donc ensuite l'essayer au banc.

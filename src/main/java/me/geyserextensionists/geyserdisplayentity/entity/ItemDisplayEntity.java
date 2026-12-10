@@ -27,12 +27,14 @@ import org.geysermc.geyser.entity.properties.type.FloatProperty;
 import org.geysermc.geyser.entity.properties.type.IntProperty;
 import org.geysermc.geyser.entity.spawn.EntitySpawnContext;
 import org.geysermc.geyser.entity.type.Entity;
+import org.geysermc.geyser.entity.type.LivingEntity;
 import org.geysermc.geyser.entity.type.Tickable;
 import org.geysermc.geyser.entity.type.player.PlayerEntity;
 import org.geysermc.geyser.entity.vehicle.ClientVehicle;
 import org.geysermc.geyser.item.Items;
 import org.geysermc.geyser.registry.type.ItemMapping;
 import org.geysermc.geyser.session.GeyserSession;
+import org.geysermc.geyser.session.cache.EntityCache;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.ResolvableProfile;
 import org.geysermc.mcprotocollib.auth.texture.TextureType;
 import org.geysermc.mcprotocollib.auth.texture.Texture;
@@ -49,7 +51,11 @@ import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponen
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
 
 import static me.geyserextensionists.geyserdisplayentity.GeyserDisplayEntity.MAX_VALUE;
 import static me.geyserextensionists.geyserdisplayentity.GeyserDisplayEntity.MIN_VALUE;
@@ -140,6 +146,9 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
     private int headGlideStep;
     private int headGlideSteps;
     private boolean itemShapeIsStandIn;
+    // MineQuack: blocks that Bedrock draws wrong as a falling block (shelf_mushroom: wrong size and place), always a cube
+    private boolean fallingBlockWrong;
+    private static final Set<String> FALLING_BLOCK_WRONG = Set.of("minecraft:shelf_mushroom");
     // The cube's rotation angles as last sent (see closestAngles)
     private Vector3f sentLeft;
     private Vector3f sentRight;
@@ -157,15 +166,83 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
     private int cullTicks = Math.floorMod(entityId, CULL_TICKS);
     // (banc seulement : -Dgde.debugMoves=true)
     private static final boolean DEBUG_MOVES = Boolean.getBoolean("gde.debugMoves");
+    // MineQuack: set during respawn(). Geyser's despawnEntity makes the passengers stop riding; a respawn (to hide the
+    // display or change its kind) kept them as orphans on the client
+    private boolean respawning;
+    // (banc seulement) the displays checked by audit()
+    private static final Set<ItemDisplayEntity> AUDITED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static long lastAudit;
+    // MineQuack: a display that only exists on the Bedrock client (the block swallowed by a sulfur cube): not in
+    // Geyser's entity cache, never culled
+    private boolean clientOnly;
+    // MineQuack: the item rig's root bone counts its translation in pixels (the x10 of the properties, times 1.6)
+    private static final float RIG_PIXELS = 1.6f;
 
     public ItemDisplayEntity(EntitySpawnContext entitySpawnContext) {
         super(entitySpawnContext);
+        if (DEBUG_MOVES) AUDITED.add(this);
+    }
+
+    // (banc seulement) Every 2 s, logs the displays of this session that look wrong: drawn but no longer in Geyser's
+    // cache, missing from their carrier's passengers, carrier no longer in the cache, not culled like their carrier
+    private void audit() {
+        long now = System.currentTimeMillis();
+        synchronized (AUDITED) {
+            if (now - lastAudit < 2000) return;
+            lastAudit = now;
+        }
+        List<ItemDisplayEntity> all;
+        synchronized (AUDITED) {
+            all = new ArrayList<>(AUDITED);
+        }
+        EntityCache cache = session.getEntityCache();
+        int shown = 0;
+        int hidden = 0;
+        int problems = 0;
+        Vector3f me = session.getPlayerEntity().getPosition();
+        for (ItemDisplayEntity display : all) {
+            if (display.session != session) continue;
+            boolean inCache = cache.getEntityByGeyserId(display.geyserId()) == display;
+            if (!inCache && !display.valid) continue;
+            if (display.valid) shown++; else hidden++;
+            String problem = null;
+            if (display.valid && !inCache) {
+                problem = "AFFICHE HORS CACHE";
+            } else if (display.vehicle != null && !display.vehicle.getPassengers().contains(display)) {
+                problem = "absent de la liste de son porteur";
+            } else if (display.vehicle != null && cache.getEntityByGeyserId(display.vehicle.geyserId()) != display.vehicle) {
+                problem = "porteur hors cache";
+            } else if (display.vehicle instanceof ItemDisplayEntity carrier && carrier.culled != display.culled) {
+                problem = "cache different du porteur";
+            } else if (display.valid && display.culled) {
+                problem = "affiche mais marque loin";
+            }
+            if (problem == null || problems++ >= 15) continue;
+            Entity root = display;
+            for (int i = 0; i < 8 && root.getVehicle() != null; i++) root = root.getVehicle();
+            GeyserDisplayEntity.getExtension().logger().info("audit " + problem + " id=" + display.entityId + " gid=" + display.geyserId()
+                    + " kind=" + display.kind + " valid=" + display.valid + " culled=" + display.culled + " vehicle="
+                    + (display.vehicle == null ? "-" : display.vehicle.getEntityId() + (display.vehicle.isValid() ? "v" : "i"))
+                    + " dist=" + (int) Math.sqrt(me.distanceSquared(root.getPosition())));
+        }
+        GeyserDisplayEntity.getExtension().logger().info("audit affiches=" + shown + " caches=" + hidden + " problemes=" + problems);
+    }
+
+    /**
+     * MineQuack: a display drawn for the Bedrock client only (not in Geyser's cache), e.g. the block a sulfur cube
+     * swallowed. Needs draw.item-displays.
+     */
+    public static ItemDisplayEntity clientOnly(GeyserSession session) {
+        ItemDisplayEntity display = new ItemDisplayEntity(EntitySpawnContext.DUMMY_CONTEXT.apply(session, UUID.randomUUID(), GeyserDisplayEntity.itemDisplayType()));
+        display.clientOnly = true;
+        return display;
     }
 
     @Override
     public void spawnEntity() {
         if (rigDefinition == null) rigDefinition = bedrockDefinition();
-        culled = vehicle instanceof ItemDisplayEntity carrier ? carrier.culled : tooFar();
+        ItemDisplayEntity carrier = carrier();
+        culled = clientOnly ? false : carrier != null ? carrier.culled : tooFar();
         // (a spawn shows the display where it is, without gliding)
         cubeGlideTicks = 0;
         glideSteps = 0;
@@ -184,29 +261,57 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
             head.despawnEntity();
             head = null;
         }
+        if (respawning) {
+            // (Geyser's despawn would make the passengers stop riding: they stay ours, see respawn)
+            List<Entity> kept = passengers;
+            passengers = new ArrayList<>();
+            try {
+                super.despawnEntity();
+            } finally {
+                passengers = kept;
+            }
+            return;
+        }
         super.despawnEntity();
     }
 
     @Override
     public void tick() {
+        if (DEBUG_MOVES) audit();
         if (glideSteps > 0) glideTick();
+        if (valid && ridesMob()) followMob();
         if (head != null) placeHead();
         if (++cullTicks >= CULL_TICKS) {
             cullTicks = 0;
             // (a display riding another one follows it, see setCulled)
-            if (!(vehicle instanceof ItemDisplayEntity)) {
+            if (carrier() == null) {
                 boolean far = tooFar();
                 if (far != culled) setCulled(far);
             }
         }
     }
 
+    // MineQuack: whether Geyser still knows this display. The /vue LOD (hideEntity) takes pieces away from a player
+    // without a SetPassengers: Geyser forgets them but their carrier keeps them as passengers. Drawing one again then
+    // left it on the client for good
+    private boolean tracked() {
+        return session.getEntityCache().getEntityByGeyserId(geyserId) == this;
+    }
+
+    // The display that carries this one, if it really does (it lists this one and Geyser still knows it)
+    private ItemDisplayEntity carrier() {
+        return vehicle instanceof ItemDisplayEntity carrier && carrier.passengers.contains(this) && carrier.tracked() ? carrier : null;
+    }
+
     // The whole group at once, the vehicle first: its riders, spawned after it, link to it as they come
     private void setCulled(boolean far) {
+        if (DEBUG_MOVES && carrier() == null) {
+            GeyserDisplayEntity.getExtension().logger().info("cull id=" + entityId + " far=" + far + " passengers=" + passengers.size());
+        }
         culled = far;
         if (kind != wantedKind()) respawn();
         for (Entity passenger : new ArrayList<>(passengers)) {
-            if (passenger instanceof ItemDisplayEntity display && display.culled != far) display.setCulled(far);
+            if (passenger instanceof ItemDisplayEntity display && display.culled != far && display.tracked()) display.setCulled(far);
         }
     }
 
@@ -215,7 +320,13 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
     private boolean tooFar() {
         ConfigManager cfg = GeyserDisplayEntity.getExtension().getConfigManager();
         float limit = Float.MAX_VALUE;
-        if (cfg.getDisplayMaxDistance() > 0) limit = (float) cfg.getDisplayMaxDistance();
+        // MineQuack: a group marked "bedrock:loin" (the elytra race rings) gets displays.max-distance-loin instead
+        boolean far = farMark;
+        for (Entity passenger : passengers) {
+            if (passenger instanceof SlotDisplayEntity display && display.farMark) far = true;
+        }
+        double cap = far ? cfg.getDisplayMaxDistanceFar() : cfg.getDisplayMaxDistance();
+        if (cap > 0) limit = (float) cap;
         if (cfg.isDisplayUseViewRange()) {
             // (the group is seen as far as its farthest-seen piece)
             float range = viewRange;
@@ -268,7 +379,7 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
     }
 
     private void spawnAsKind() {
-        if (kind == Kind.HIDDEN) return;
+        if (kind == Kind.HIDDEN || !clientOnly && !tracked()) return;
         super.spawnEntity();
         moveAbsoluteRaw(position, yaw, pitch, headYaw, onGround, true);
         if (kind != Kind.FALLING_BLOCK) updateMainHand(session);
@@ -284,7 +395,7 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
             GeyserDisplayEntity.getExtension().logger().info("relink id=" + entityId + " kind=" + kind + " vehicle="
                     + (vehicle == null ? "-" : vehicle.getEntityId()) + " passengers=" + passengers.size());
         }
-        if (vehicle != null && vehicle.isValid()) link(vehicle, this);
+        if (vehicle != null && vehicle.isValid() && !ridesMob()) link(vehicle, this);
         for (Entity passenger : passengers) {
             if (passenger == null || !passenger.isValid()) continue;
             link(this, passenger);
@@ -298,6 +409,41 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
         linkPacket.setEntityLink(new EntityLinkData(mount.geyserId(), rider.geyserId(),
                 first ? EntityLinkData.Type.RIDER : EntityLinkData.Type.PASSENGER, false, false, 0f));
         session.sendUpstreamPacket(linkPacket);
+    }
+
+    // MineQuack: where the display is drawn now. A display riding a display is drawn where its carrier is (a player
+    // head on a kart root moved by snapTo stayed on the starting line)
+    Vector3f drawnPosition() {
+        if (vehicle instanceof ItemDisplayEntity carrier) return carrier.drawnPosition();
+        if (vehicle instanceof SlotDisplayEntity) return vehicle.getPosition();
+        return renderPos != null ? renderPos : position;
+    }
+
+    // MineQuack: a display carried by a mob or a player (a balloon held by an allay). Bedrock ignores the link to
+    // such a vehicle: the proxy moves the display itself, on the mob's head
+    private boolean ridesMob() {
+        return vehicle != null && !(vehicle instanceof SlotDisplayEntity);
+    }
+
+    private Vector3f mobSeat() {
+        return vehicle.getPosition().up(vehicle.getBoundingBoxHeight());
+    }
+
+    private void followMob() {
+        Vector3f seat = mobSeat();
+        if (seat.distanceSquared(position) < 1.0E-8f) return;
+        moveAbsoluteRaw(seat, getYaw(), getPitch(), getHeadYaw(), isOnGround(), false);
+    }
+
+    @Override
+    public void setVehicle(Entity entity) {
+        super.setVehicle(entity);
+        if (!ridesMob() || !valid) return;
+        // (the client keeps the link Geyser sent: undo it, the proxy carries the display)
+        SetEntityLinkPacket linkPacket = new SetEntityLinkPacket();
+        linkPacket.setEntityLink(new EntityLinkData(vehicle.geyserId(), geyserId, EntityLinkData.Type.REMOVE, false, false, 0f));
+        session.sendUpstreamPacket(linkPacket);
+        followMob();
     }
 
     // Geyser seats a rider above the vehicle's hitbox, but Java draws a display riding another display right at the
@@ -335,7 +481,7 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
     // a Bedrock player's position is its eyes (Geyser's player offset, 1.62)
     private static final float JAVA_PLAYER_RIDING_OFFSET = 0.6f;
 
-    private void placeRiders() {
+    void placeRiders() {
         float seat = position.getY() - bedrockPosition().getY() - JAVA_PLAYER_RIDING_OFFSET + VanillaEntities.PLAYER.offset();
         // A correction in blocks if a Bedrock version seats players differently (config general.rider-seat-offset)
         try {
@@ -343,11 +489,26 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
         } catch (Throwable ignored) {
         }
         for (Entity passenger : passengers) {
-            if (!(passenger instanceof PlayerEntity) || !passenger.isValid()) continue;
-            if (DEBUG_MOVES) {
-                GeyserDisplayEntity.getExtension().logger().info("seat id=" + entityId + " rider=" + passenger.getEntityId() + " y=" + seat);
+            if (passenger == null || !passenger.isValid()) continue;
+            float y;
+            if (passenger instanceof PlayerEntity) {
+                y = seat;
+            } else if (passenger instanceof LivingEntity) {
+                // MineQuack: a mob sits at its Java place (the display's position) and keeps its Java angle: Bedrock
+                // seats turn a rider with the vehicle unless the seat is locked
+                y = position.getY() - bedrockPosition().getY() + (passenger.bedrockPosition().getY() - passenger.getPosition().getY());
+                float angle = MathUtils.wrapDegrees(passenger.getYaw() - bedrockRotation().getY());
+                passenger.getMetadata().put(EntityDataTypes.SEAT_LOCK_RIDER_ROTATION, true);
+                passenger.getMetadata().put(EntityDataTypes.SEAT_LOCK_RIDER_ROTATION_DEGREES, 0f);
+                passenger.getMetadata().put(EntityDataTypes.SEAT_HAS_ROTATION, true);
+                passenger.getMetadata().put(EntityDataTypes.SEAT_ROTATION_OFFSET_DEGREES, angle);
+            } else {
+                continue;
             }
-            passenger.setRiderSeatPosition(Vector3f.from(0, seat, 0));
+            if (DEBUG_MOVES) {
+                GeyserDisplayEntity.getExtension().logger().info("seat id=" + entityId + " rider=" + passenger.getEntityId() + " y=" + y);
+            }
+            passenger.setRiderSeatPosition(Vector3f.from(0, y, 0));
             passenger.updateBedrockMetadata();
         }
     }
@@ -370,7 +531,12 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
     }
 
     protected void respawn() {
-        despawnEntity();
+        respawning = true;
+        try {
+            despawnEntity();
+        } finally {
+            respawning = false;
+        }
         spawnEntity();
     }
 
@@ -488,7 +654,7 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
         boolean fullSize = Math.abs(size.getX() - 1) < 1e-3f && Math.abs(size.getY() - 1) < 1e-3f && Math.abs(size.getZ() - 1) < 1e-3f;
         Quaternionf rotation = orientation().mul(javaLeftRotation).mul(javaRightRotation).mul(fallingRotation()).normalize();
         boolean plain = fullSize && Math.abs(rotation.getW()) > 0.99999f && fallingBlockDefinition() != null && !cubeIsStandIn();
-        boolean preferCube = cubeShape() != null && ridesMover();
+        boolean preferCube = cubeShape() != null && (ridesMover() || fallingBlockWrong);
         if (plain && !preferCube && !GeyserDisplayEntity.getExtension().getConfigManager().isForceCube()) return Kind.FALLING_BLOCK;
 
         if (cubeShape() != null) return Kind.BLOCK_CUBE;
@@ -551,6 +717,9 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
                     } else {
                         metadata.put(EntityDataTypes.SCALE, 1f);
                     }
+                } else {
+                    // MineQuack: a hidden vanilla item that comes back into view stays hidden
+                    metadata.put(EntityDataTypes.SCALE, 0f);
                 }
             }
         }
@@ -618,7 +787,11 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
         leftRotationMetadata = entityMetadata;
         javaLeftRotation = entityMetadata.getValue();
         transformChanged();
-        if (kind == Kind.ITEM_RIG) super.setLeftRotation(entityMetadata);
+        if (kind == Kind.ITEM_RIG) {
+            super.setLeftRotation(entityMetadata);
+            // (the rig's translation turns with its yaw, see rigTranslation)
+            pushTranslationProperties();
+        }
     }
 
     @Override
@@ -626,7 +799,29 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
         rightRotationMetadata = entityMetadata;
         javaRightRotation = entityMetadata.getValue();
         transformChanged();
-        if (kind == Kind.ITEM_RIG) super.setRightRotation(entityMetadata);
+        if (kind == Kind.ITEM_RIG) {
+            super.setRightRotation(entityMetadata);
+            pushTranslationProperties();
+        }
+    }
+
+    // MineQuack: the item rig's root bone counts the translation in pixels, z backwards, and turned back by the rig's
+    // yaw (the hub's duck shield came out of its rock)
+    @Override
+    protected Vector3f rigTranslation(Vector3f translation) {
+        if (translation == null || lastLeft == null || lastRight == null || emptyRig() || translation.lengthSquared() == 0) {
+            return translation;
+        }
+        float yaw = rotationYaw();
+        Vector3f turned = Math.abs(yaw) < 0.01f ? translation : Quaternionf.fromAngleDegAxis(yaw, 0f, 1f, 0f).rotate(translation);
+        return Vector3f.from(turned.getX(), turned.getY(), -turned.getZ()).mul(RIG_PIXELS);
+    }
+
+    // The yaw of the rig's left and right rotations together
+    private float rotationYaw() {
+        Quaternionf rotation = Quaternionf.from(lastLeft).mul(lastRight).normalize();
+        Vector3f forward = rotation.rotate(0f, 0f, 1f);
+        return (float) Math.toDegrees(Math.atan2(-forward.getX(), forward.getZ()));
     }
 
     // Java's FIXED billboard orientation: rotationYXZ(-yaw, pitch, 0)
@@ -909,6 +1104,7 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
             this.itemShape = BlockShapes.standIn(javaID);
             this.itemShapeIsStandIn = this.itemShape != null;
         }
+        this.fallingBlockWrong = FALLING_BLOCK_WRONG.contains(javaID);
         boolean wasHiddenByType = needHide;
 
         ConfigManager cfg = GeyserDisplayEntity.getExtension().getConfigManager();
@@ -1017,7 +1213,7 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
         }
 
         // MineQuack: where the display is drawn now, gliding between two Java updates
-        Vector3f drawn = renderPos != null ? renderPos : position;
+        Vector3f drawn = drawnPosition();
         float drawnYaw = renderPos != null ? renderYaw : getYaw();
 
         float frameYaw;
@@ -1211,6 +1407,8 @@ public class ItemDisplayEntity extends SlotDisplayEntity implements Tickable {
             GeyserDisplayEntity.getExtension().logger().info("move id=" + entityId + " kind=" + kind + " rider=" + (vehicle != null)
                     + " tp=" + teleported + " pos=" + position + " yaw=" + yaw);
         }
+        // MineQuack: carried by a mob or a player, it sits on its head (see ridesMob)
+        if (ridesMob()) position = mobSeat();
         // Where Bedrock draws it now (moveRelativeRaw has already changed this.position)
         Vector3f drawnPos = renderPos;
         float drawnYaw = renderYaw;

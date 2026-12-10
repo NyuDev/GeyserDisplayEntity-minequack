@@ -32,6 +32,7 @@ public class ConfigManager {
 
     private double textMaxDistance = 10;
     private double displayMaxDistance = 48;
+    private double displayMaxDistanceFar = 128;
     private boolean displayUseViewRange = true;
 
     public ConfigManager(GeyserDisplayEntity extension) {
@@ -63,6 +64,8 @@ public class ConfigManager {
         // (blocks, 0 = no cap); 48 and the view range if unset
         this.displayMaxDistance = config.contains("displays.max-distance") ? config.getDouble("displays.max-distance") : 48;
         this.displayUseViewRange = !config.contains("displays.use-view-range") || config.getBoolean("displays.use-view-range");
+        // MineQuack: the cap for displays whose custom name is "bedrock:loin" (blocks, 0 = no cap); 128 if unset
+        this.displayMaxDistanceFar = config.contains("displays.max-distance-loin") ? config.getDouble("displays.max-distance-loin") : 128;
 
         if (!Files.exists(GeyserDisplayEntity.getExtension().dataFolder().resolve("Entities"))) {
             FileUtils.createFiles(GeyserDisplayEntity.getExtension(), "Entities/item-displays.yml");
@@ -170,6 +173,10 @@ public class ConfigManager {
 
     public double getDisplayMaxDistance() {
         return displayMaxDistance;
+    }
+
+    public double getDisplayMaxDistanceFar() {
+        return displayMaxDistanceFar;
     }
 
     public boolean isDisplayUseViewRange() {

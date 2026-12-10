@@ -3,6 +3,8 @@ package me.geyserextensionists.geyserdisplayentity.entity;
 
 import me.geyserextensionists.geyserdisplayentity.GeyserDisplayEntity;
 import me.geyserextensionists.geyserdisplayentity.util.FileConfiguration;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.cloudburstmc.math.imaginary.Quaternionf;
 import org.cloudburstmc.math.matrix.Matrix3f;
 import org.cloudburstmc.math.vector.Vector3f;
@@ -19,6 +21,8 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.EntityMetad
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.ByteEntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.FloatEntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.IntEntityMetadata;
+
+import java.util.Optional;
 
 import static me.geyserextensionists.geyserdisplayentity.GeyserDisplayEntity.MAX_VALUE;
 import static me.geyserextensionists.geyserdisplayentity.GeyserDisplayEntity.MIN_VALUE;
@@ -54,6 +58,11 @@ public class SlotDisplayEntity extends Entity {
     // MineQuack: Java draws a display up to view_range x 64 blocks away (the hub's /vue sets it); Bedrock ignores it
     protected float viewRange = 1f;
 
+    // MineQuack: a display whose custom name is "bedrock:loin" is shown to Bedrock players up to
+    // displays.max-distance-loin (the hub elytra race rings). Java never shows the name
+    protected static final String FAR_MARK = "bedrock:loin";
+    protected boolean farMark = false;
+
     public SlotDisplayEntity(EntitySpawnContext entitySpawnContext) {
         super(entitySpawnContext);
     }
@@ -64,6 +73,18 @@ public class SlotDisplayEntity extends Entity {
 
     public void setTransformDuration(IntEntityMetadata entityMetadata) {
         this.transformDuration = Math.max(0, entityMetadata.getPrimitiveValue());
+    }
+
+    @Override
+    public void setCustomName(EntityMetadata<Optional<Component>, ?> entityMetadata) {
+        Component component = entityMetadata.getValue().orElse(null);
+        String name = component == null ? "" : LegacyComponentSerializer.legacySection().serialize(component);
+        if (name.startsWith(FAR_MARK)) {
+            farMark = true;
+            return;
+        }
+        farMark = false;
+        super.setCustomName(entityMetadata);
     }
 
     public void setViewRange(FloatEntityMetadata entityMetadata) {
@@ -139,8 +160,13 @@ public class SlotDisplayEntity extends Entity {
         updateBedrockEntityProperties();
     }
 
+    // MineQuack: the translation as the rig's root bone takes it (see ItemDisplayEntity)
+    protected Vector3f rigTranslation(Vector3f translation) {
+        return translation;
+    }
+
     protected void pushTranslationProperties() {
-        Vector3f t = this.translation.add(displayTranslation).add(modelOffset());
+        Vector3f t = rigTranslation(this.translation).add(displayTranslation).add(modelOffset());
         // Java translates before scaling, but the entity's own scale also scales the rig's translation
         if (config != null && config.getBoolean("vanilla-scale") && uniformScale() != 0) t = t.div(uniformScale());
         propertyManager.addProperty(new FloatProperty(Identifier.of("geyser:t_x"), MAX_VALUE, MIN_VALUE, 0F), t.getX() * 10);
