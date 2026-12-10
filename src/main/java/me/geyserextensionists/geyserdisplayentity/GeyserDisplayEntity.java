@@ -7,6 +7,7 @@ import me.geyserextensionists.geyserdisplayentity.entity.SizedSulfurCubeEntity;
 import me.geyserextensionists.geyserdisplayentity.entity.SlotDisplayEntity;
 import me.geyserextensionists.geyserdisplayentity.entity.TurnedTextDisplayEntity;
 import me.geyserextensionists.geyserdisplayentity.managers.ConfigManager;
+import me.geyserextensionists.geyserdisplayentity.text.GradientRenderer;
 import me.geyserextensionists.geyserdisplayentity.util.BlockShapes;
 import me.geyserextensionists.geyserdisplayentity.util.DisplayTransforms;
 import me.geyserextensionists.geyserdisplayentity.util.EntityUtils;
@@ -69,6 +70,13 @@ public class GeyserDisplayEntity implements Extension {
             logger().error("Couldn't load the block renderer's shapes; block displays fall back to falling blocks", err);
         }
         if (configManager.isDrawItemFrames()) loadDisplayTransforms();
+
+        // MineQuack: grade prefixes in gradient, one colour on Bedrock (Geyser made a patchwork of them)
+        if (configManager.isGradientPrefixesOneColour()) {
+            String why = GradientRenderer.install(logger()::warning, Boolean.getBoolean("gde.debugGradients"));
+            if (why == null) logger().info("Gradient prefixes: one colour on Bedrock");
+            else logger().warning("Gradient prefixes keep Geyser's colours (" + why + ")");
+        }
     }
 
     // Written by the Bedrock converter next to the item mappings; copy it into the extension's folder

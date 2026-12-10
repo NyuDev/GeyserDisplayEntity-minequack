@@ -39,6 +39,12 @@ displays:
   # the few pieces a script wants seen from afar (the hub's elytra race rings), never the rest (0: no cap)
   max-distance-loin: 128
 
+# Grade prefixes written in gradient, one colour per letter ("[Admin]" from orange to red): Bedrock has 28 colours and
+# Geyser gives each letter the closest one, which makes a patchwork. Draw such a "[...]" in one colour on Bedrock, that
+# of its last letter (the grade's colour). Java doesn't change. Read at proxy start
+gradient-prefixes:
+  one-colour: true
+
 # Invisible item types
 hide-types:
   - "minecraft:leather_horse_armor"
