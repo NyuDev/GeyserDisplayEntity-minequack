@@ -37,6 +37,18 @@ Bedrock tourne un passager avec son véhicule, et le corps d'une entité y suit 
 
 Un client Bedrock, un téléphone surtout, ralentit avec beaucoup de displays en vue, et il ignore `view_range`. Cette version ne lui envoie pas un `block_display` ou un `item_display` plus loin que Java ne le dessinerait (`view_range` × 64 blocs, `displays.use-view-range`), ni plus loin que `displays.max-distance` (48 par défaut, 0 = sans limite). Un groupe (un display et les displays qui le montent : une figure de carrousel) se décide d'un bloc, d'après celui qui porte les autres, avec la plus grande portée du groupe. Décidées pièce par pièce, à des moments différents, les pièces d'un manège qui tourne se séparaient près de la limite. Un groupe qui bouge a une marge de 8 blocs (2 sinon).
 
+### Préfixes de grade en dégradé (Bedrock)
+
+Sur MineQuack, les préfixes de grade sont écrits en dégradé, une couleur par lettre (`&x&r&r&g&g&b&b`) : « [Admin] » passe de l'orange au rouge. Java les dessine tels quels. Bedrock n'a que 28 couleurs, et Geyser donne à chaque lettre la plus proche, une lettre à la fois. Sa mesure compte surtout la teinte : les lettres d'un même préfixe tombent sur des couleurs différentes, et le gris bleuté de « [Joueur] » devient bleu et aqua.
+
+Cette version dessine ces préfixes d'une seule couleur pour les joueurs Bedrock : celle de leur dernière lettre, le « ] », qui est la couleur du grade. C'est vrai partout où Geyser traduit du texte : chat, messages des scripts, noms au-dessus des têtes, tableaux, titres, textes posés, noms et descriptions des objets. Java ne change pas : la modification n'existe que dans Geyser, sur le proxy.
+
+- Un préfixe, c'est un morceau qui commence par « [ », jusqu'au morceau qui a un « ] » dans ses trois premiers caractères. Entre les deux, chaque morceau est court (une couleur toutes les une ou deux lettres) et coloré. Il faut au moins trois morceaux, trois couleurs différentes, et deux couleurs que Bedrock n'a pas.
+- Un « [ … ] » d'une seule couleur, ou dans des couleurs que Bedrock a (un arc-en-ciel de codes `&a&b&c`), ne change pas. Un dégradé sans crochets non plus.
+- Seule la couleur change : le texte, le gras, le clic et le survol restent.
+- Réglage : `gradient-prefixes.one-colour` (absent = allumé, `false` = les couleurs de Geyser). Lu au démarrage du proxy.
+- Comment : `GradientRenderer` remplace le moteur de rendu de texte de Geyser (`MessageTranslator.RENDERER`). Comme c'est un champ `static final`, il passe par `sun.misc.Unsafe`. Java 25 avertit une seule fois par démarrage quand quelqu'un s'en sert (« A terminally deprecated method in sun.misc.Unsafe has been called »), et Velocity le fait déjà avant (Guice) : rien de nouveau ne s'affiche. S'il n'y arrive pas (Geyser ou Java changés), il le dit dans la console et Geyser garde ses couleurs.
+
 ### Limites
 
 - Escaliers, portes, barrières reliées : seule la plus grosse boîte est dessinée.
@@ -100,6 +112,12 @@ Les fichiers Java de ces versions avaient été perdus avant d'être publiés : 
 - `HeadTextStack` : la hauteur d'un texte suit son échelle Java, que Geyser respecte maintenant.
 - Test de la pile des textes : `src/test/java/…/StackTest.java`.
 
+**Modifié par MineQuack le 10/12/2026, version minequack.19 :** préfixes de grade en dégradé, d'une seule couleur sur Bedrock (voir plus haut).
+- `text/BedrockGradients` (nouveau) : trouve les préfixes et leur donne la couleur de leur dernière lettre.
+- `text/GradientRenderer` (nouveau) : le moteur de rendu de Geyser, suivi de `BedrockGradients`, posé dans `MessageTranslator.RENDERER` au chargement de l'extension.
+- `GeyserDisplayEntity`, `ConfigManager`, `config.yml` : réglage `gradient-prefixes.one-colour`.
+- Test : `src/test/java/…/text/GradientTest.java`. Il passe les vrais préfixes du réseau dans le vrai traducteur de Geyser, avant puis après, et vérifie qu'un message sans préfixe en dégradé reste identique.
+
 ## Construire
 
 Il faut le JDK 21 ou plus, le jar de Geyser que l'on fait tourner (ici `Geyser-Velocity`) et `velocity.jar`, pour la bibliothèque adventure.
@@ -109,6 +127,15 @@ tools/build-minequack.sh <Geyser-Velocity.jar> <velocity.jar> <GeyserDisplayEnti
 ```
 
 Le script compile avec `javac --release 21` contre Geyser. Les imports `org.spongepowered.configurate` sont redirigés vers la copie que Geyser-Velocity embarque. Le script range ensuite le pack dans le jar.
+
+Le test des préfixes en dégradé, après la construction (séparateur `;` sous Windows, `:` ailleurs) :
+
+```bash
+javac --release 21 -encoding UTF-8 -cp "build-minequack/classes;<Geyser-Velocity.jar>;<velocity.jar>" -d build-minequack/test src/test/java/me/geyserextensionists/geyserdisplayentity/text/GradientTest.java
+java -cp "build-minequack/classes;build-minequack/test;<Geyser-Velocity.jar>;<velocity.jar>" me.geyserextensionists.geyserdisplayentity.text.GradientTest
+```
+
+Il finit par « TOUT BON ». `-Dgrades=<fichier>` ajoute d'autres préfixes (une ligne par grade : groupe, couleur, préfixe, séparés par des tabulations).
 
 Le pack (`GeyserDisplayEntityPack.mcpack`) contient des textures du jeu. Il n'est donc pas publié ici. On le construit avec `tools/block_renderer/generate.py <client.jar>`, puis `tools/build_pack.py`, à partir de son propre jar client Minecraft. La version utilisée par MineQuack part de celle du commit `3dfb9d2` du fork imaginefun, passe par `tools/patch_pack.py` (glissement et textes), puis par `tools/flat_items_pack.py <client.jar> …` (objets plats, textures tirées du jar client). Ce dernier écrit aussi le `block_render.tsv` qui va avec.
 

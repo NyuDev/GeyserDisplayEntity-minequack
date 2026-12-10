@@ -35,6 +35,8 @@ public class ConfigManager {
     private double displayMaxDistanceFar = 128;
     private boolean displayUseViewRange = true;
 
+    private boolean gradientPrefixesOneColour = true;
+
     public ConfigManager(GeyserDisplayEntity extension) {
         this.extension = extension;
 
@@ -66,6 +68,8 @@ public class ConfigManager {
         this.displayUseViewRange = !config.contains("displays.use-view-range") || config.getBoolean("displays.use-view-range");
         // MineQuack: the cap for displays whose custom name is "bedrock:loin" (blocks, 0 = no cap); 128 if unset
         this.displayMaxDistanceFar = config.contains("displays.max-distance-loin") ? config.getDouble("displays.max-distance-loin") : 128;
+        // MineQuack: grade prefixes in gradient drawn in one colour on Bedrock (see text.BedrockGradients); on if unset
+        this.gradientPrefixesOneColour = !config.contains("gradient-prefixes.one-colour") || config.getBoolean("gradient-prefixes.one-colour");
 
         if (!Files.exists(GeyserDisplayEntity.getExtension().dataFolder().resolve("Entities"))) {
             FileUtils.createFiles(GeyserDisplayEntity.getExtension(), "Entities/item-displays.yml");
@@ -181,5 +185,9 @@ public class ConfigManager {
 
     public boolean isDisplayUseViewRange() {
         return displayUseViewRange;
+    }
+
+    public boolean isGradientPrefixesOneColour() {
+        return gradientPrefixesOneColour;
     }
 }
